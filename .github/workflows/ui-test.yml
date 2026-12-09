@@ -68,9 +68,12 @@ jobs:
             'DROP DATABASE IF EXISTS `ry-vue`; CREATE DATABASE `ry-vue` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;'
 
           #   ② 导入时让客户端也用 utf8mb4
+          # 上游 SQL 文件名会随版本变化（ry_20260417.sql → ry_20261117.sql），动态取，避免写死失效
+          SQL_FILE=$(ls ruoyi-backend/sql/ry_*.sql | head -1)
+          echo "使用 SQL 文件: $SQL_FILE"
           docker exec -i "$MYSQL_ID" \
             mysql -uroot -ppassword --default-character-set=utf8mb4 ry-vue \
-            < ruoyi-backend/sql/ry_20260417.sql
+            < "$SQL_FILE"
           docker exec -i "$MYSQL_ID" \
             mysql -uroot -ppassword --default-character-set=utf8mb4 ry-vue \
             < ruoyi-backend/sql/quartz.sql
