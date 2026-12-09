@@ -14,9 +14,9 @@ class RolePage:
 
     def goto(self):
         """首页进入角色管理"""
-        self.page.get_by_role("menuitem", name="系统管理").click()
-        self.page.get_by_role("menuitem", name="角色管理").click()
-        expect(self.page.locator(".el-table__row").first).to_be_visible()
+        self.page.get_by_role("menuitem", name="系统管理").click(timeout=10000)
+        self.page.get_by_role("menuitem", name="角色管理").click(timeout=10000)
+        expect(self.page.locator(".el-table__row").first).to_be_visible(timeout=10000)
         expect(self.page.locator(".el-table__header-wrapper")).to_contain_text(
             "角色名称"
         )
@@ -48,9 +48,11 @@ class RolePage:
         expect(dialog).to_be_hidden(timeout=5000)
 
     def search(self, keyword):
-        """按角色名称搜索"""
+        """按角色名称搜索，并等待列表刷新完成"""
         self.search_input.fill(keyword)
-        self.search_btn.click()
+        with self.page.expect_response(lambda r: "/system/role/list" in r.url):
+            self.search_btn.click()
+        expect(self.page.locator(".el-loading-mask")).to_be_hidden()
 
     def get_row(self, text):
         """按文本找表格行"""

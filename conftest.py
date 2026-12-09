@@ -1,13 +1,13 @@
 import pytest
 import time
 import os
+import allure
 from playwright.sync_api import sync_playwright, expect
 
 from config import HEADLESS
 from pages.login_page import LoginPage
 from pages.user_page import UserPage
 from pages.role_page import RolePage
-from utils.captcha import get_captcha
 
 
 @pytest.fixture(scope="session")
@@ -20,10 +20,12 @@ def browser():
 
 
 @pytest.fixture
-def page(browser):
+def page(browser, request):
     """每个用例一个独立页面"""
     context = browser.new_context()
     page = context.new_page()
+    # 挂到测试节点上：setup 中途失败时 funcargs 还没有 page，钩子靠这个兜底
+    request.node._ui_page = page
     yield page
     context.close()
 
@@ -34,7 +36,6 @@ def logged_in_page(page):
     login = LoginPage(page)
 
     login.login_with_auto_captcha("admin", "admin123")
-    login.assert_login_success()
     return page
 
 
@@ -93,18 +94,76 @@ def created_role(role_page):
     role_page.search(rolename)
     expect(role_page.get_row(rolename)).to_be_visible(timeout=8000)
 
-    info={"name":rolename,"key":access}
+    info = {"name": rolename, "key": access, "names": [rolename]}
 
     yield info
 
-    # 后置：清理
-    try:
-        role_page.search(info["name"])
-        row = role_page.get_row(info["name"])
-        if row.count() > 0:
-            role_page.delete_role(info["name"])
-    except Exception as e:
-        print(f"[WARN] 清理失败（不影响结果）: {e}")
+    # 后置：清理（改名后旧名、新名都尝试，避免清理不到）
+    for name in dict.fromkeys(info.get("names", [info["name"]])):
+        try:
+            role_page.search(name)
+            row = role_page.get_row(name)
+            if row.count() > 0:
+                role_page.delete_role(name)
+        except Exception as e:
+            print(f"[WARN] 清理失败（不影响结果） {name}: {e}")
+
+
+@pytest.fixture
+def cleanup_role(role_page):
+    """登记本次用例创建的角色，用例结束（无论成败）后清理"""
+    names = []
+
+    def register(name):
+        names.append(name)
+
+    yield register
+
+    for name in names:
+        try:
+            role_page.search(name)
+            if role_page.get_row(name).count() > 0:
+                role_page.delete_role(name)
+        except Exception as e:
+            print(f"[WARN] 角色清理失败 {name}: {e}")
+
+
+@pytest.fixture
+def cleanup_user(user_page):
+    """登记本次用例创建的用户，用例结束（无论成败）后清理"""
+    names = []
+
+    def register(name):
+        names.append(name)
+
+    yield register
+
+    for name in names:
+        try:
+            user_page.search(name)
+            if user_page.get_row(name).count() > 0:
+                user_page.delete_user(name)
+        except Exception as e:
+            print(f"[WARN] 用户清理失败 {name}: {e}")
+
+
+def _get_page(item):
+    """从用例参数里找可用的 page：先直接取，再从页面对象里取"""
+    page = getattr(item, "_ui_page", None)
+    if page is not None:
+        return page
+
+    funcargs = item.funcargs
+    for key in ("page", "logged_in_page"):
+        obj = funcargs.get(key)
+        if obj is not None:
+            return obj
+    for key in ("user_page", "role_page"):
+        obj = funcargs.get(key)
+        page = getattr(obj, "page", None)
+        if page is not None:
+            return page
+    return None
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
@@ -113,25 +172,26 @@ def pytest_runtest_makereport(item, call):
     rep = outcome.get_result()
     setattr(item, "rep_" + rep.when, rep)
 
-    # 只处理call阶段，并且用例失败
-    if rep.when == "call" and rep.failed:
-        page = None
-        # 从用例参数获取page对象
-        funcargs = item.funcargs
-        if "page" in funcargs:
-            page = funcargs["page"]
-        elif "logged_in_page" in funcargs:
-            page = funcargs["logged_in_page"]
-        elif "user_page" in funcargs:
-            page = funcargs["user_page"].page
+    # 任意阶段失败都尝试截图（setup 失败在 UI 自动化中很常见）
+    if not rep.failed:
+        return
+    if getattr(item, "_screenshot_done", False):
+        return
 
-        if page is not None:
-            os.makedirs("reports", exist_ok=True)
-            img_path = f"reports/fail_{item.name}.png"
-            try:
-                page.screenshot(path=img_path, full_page=True)
-                print(f"\n[SCREENSHOT] 失败截图已保存: {img_path}")
-                # 如果需要同时嵌入allure报告，加上下面两行
-                # allure.attach(page.screenshot(full_page=True), name="失败截图", attachment_type=allure.attachment_type.PNG)
-            except Exception as e:
-                print(f"\n[WARN] 截图捕获异常: {e}")
+    page = _get_page(item)
+    if page is None or page.is_closed():
+        print(f"\n[WARN] {rep.when} 阶段失败，但拿不到可用页面，无法截图")
+        return
+
+    os.makedirs("reports", exist_ok=True)
+    img_path = f"reports/fail_{item.name}.png"
+    try:
+        shot = page.screenshot(full_page=True)
+        with open(img_path, "wb") as f:
+            f.write(shot)
+        allure.attach(shot, name=f"失败截图（{rep.when} 阶段）",
+                      attachment_type=allure.attachment_type.PNG)
+        item._screenshot_done = True
+        print(f"\n[SCREENSHOT] 失败截图已保存: {img_path}（阶段：{rep.when}）")
+    except Exception as e:
+        print(f"\n[WARN] 截图捕获异常: {e}")

@@ -14,9 +14,9 @@ class UserPage:
 
     def goto(self):
         """从首页进入用户管理"""
-        self.page.get_by_role("menuitem", name="系统管理").click()
-        self.page.get_by_role("menuitem", name="用户管理").click()
-        expect(self.page.locator(".el-table__row").first).to_be_visible()
+        self.page.get_by_role("menuitem", name="系统管理").click(timeout=10000)
+        self.page.get_by_role("menuitem", name="用户管理").click(timeout=10000)
+        expect(self.page.locator(".el-table__row").first).to_be_visible(timeout=10000)
 
     def click_add(self):
         """点击新增按钮"""
@@ -41,24 +41,29 @@ class UserPage:
         expect(dialog).to_be_hidden(timeout=8000)
 
     def search(self, keyword):
-        """搜索用户"""
+        """搜索用户，并等待列表刷新完成"""
         self.search_input.fill(keyword)
-        self.search_button.click()
+        with self.page.expect_response(lambda r: "/system/user/list" in r.url):
+            self.search_button.click()
+        expect(self.page.locator(".el-loading-mask")).to_be_hidden()
 
     def get_row(self, text):
         """按文本找表格行"""
         return self.page.get_by_role("row").filter(has_text=text)
 
     def delete_user(self, username):
-        """删除指定用户"""
+        """删除指定用户，并确认列表中已消失"""
         self.search(username)
         self.get_row(username).get_by_role("button", name="删除").click()
         confirm = self.page.get_by_role("dialog", name="系统提示")
         expect(confirm).to_be_visible(timeout=5000)
         confirm.get_by_role("button", name="确定").click()
+        self.search(username)
+        expect(self.get_row(username)).to_be_hidden(timeout=5000)
 
     def click_edit(self, username):
         """点击某行的"修改"按钮，等编辑弹窗出现"""
+        self.search(username)
         self.get_row(username).get_by_role("button", name="修改").click()
         dialog = self.page.get_by_role("dialog", name="修改用户")
         expect(dialog).to_be_visible()
@@ -69,3 +74,4 @@ class UserPage:
         dialog = self.click_edit(username)
         dialog.get_by_role("textbox", name="请输入用户昵称").fill(new_nickname)
         dialog.get_by_role("button", name="确 定").click()
+        expect(dialog).to_be_hidden(timeout=5000)
