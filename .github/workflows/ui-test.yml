@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # 每周一 02:00 UTC（北京时间 10:00）巡检一次，尽早发现环境/依赖漂移
+  schedule:
+    - cron: '0 2 * * 1'
   workflow_dispatch:
 
 jobs:
@@ -45,15 +48,21 @@ jobs:
         with:
           path: tests-repo
 
-      - name: 检出 RuoYi 后端（springboot2 分支）
+      - name: 检出 RuoYi 后端（固定 commit）
         uses: actions/checkout@v4
         with:
           repository: yangzongzhuan/RuoYi-Vue
-          ref: springboot2
+          # 固定上游版本：上游改名/改结构不会影响 CI；升级时手动更新这个 SHA
+          ref: 0699d59257e60f05f20b5b1f166ea8a0f0d008db
           path: ruoyi-backend
 
       - name: 检出 RuoYi 前端（Vue2）
-        run: git clone --depth 1 https://gitcode.com/yangzongzhuan/RuoYi-Vue2.git ruoyi-ui
+        run: |
+          # 固定上游版本（与后端同样的策略），避免前端分支移动导致 CI 漂移
+          # 不用 --depth 1：浅克隆里可能没有要切的旧 commit
+          git clone https://gitcode.com/yangzongzhuan/RuoYi-Vue2.git ruoyi-ui
+          cd ruoyi-ui
+          git checkout 9ec5d1abefd7ca2c2c9ae6ee3c41395b713b1a23
 
       # ---------- 2. 初始化数据库 ----------
       - name: 导入初始化 SQL

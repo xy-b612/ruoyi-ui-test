@@ -135,7 +135,9 @@ npm install → 启动前端 :8081 → 健康检查
 上传 Allure 结果（always）+ 失败截图（failure）
 ```
 
-被测系统本身也是每次运行现拉现编译的（后端 `RuoYi-Vue@springboot2`、前端 `RuoYi-Vue2`），保证测试跑在干净、可复现的环境上。
+被测系统固定在指定 commit：后端 `RuoYi-Vue@0699d59`、前端 `RuoYi-Vue2@9ec5d1a`。上游改名/改目录/改表结构都不会影响 CI；需要升级上游时，手动替换这两个 SHA 即可。
+
+另外，除 push / PR 触发外，workflow 配置了**每周一 02:00 UTC（北京时间 10:00）定时巡检**，用于发现环境与依赖漂移（镜像、Action 版本、网络等），避免问题等到下次提交才暴露。
 
 ---
 
