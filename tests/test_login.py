@@ -28,11 +28,13 @@ def test_login_page_load(page):
 @allure.title("TC_UI_LOGIN_002 正常登录成功")
 @allure.severity(Severity.BLOCKER)
 @pytest.mark.smoke
-def test_login_success(logged_in_page):
+def test_login_success(page):
     """TC_UI_LOGIN_002 正常登录成功"""
-    expect(logged_in_page).to_have_url(re.compile(r".*/index"))
+    login = LoginPage(page)
+    login.login_with_auto_captcha("admin", "admin123")
+    expect(page).to_have_url(re.compile(r".*/index"))
     expect(
-        logged_in_page.get_by_role("menuitem", name="系统管理")
+        page.get_by_role("menuitem", name="系统管理")
     ).to_be_visible(timeout=10000)
 
 

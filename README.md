@@ -18,7 +18,9 @@
 | 登录认证 | 5 | 页面加载、正常登录、密码错误、账号为空、密码为空 |
 | 用户管理 | 5 | 新增、搜索、修改昵称、删除、用户名为空（前端校验） |
 | 角色管理 | 4 | 新增（含菜单权限树）、角色名为空、修改角色名称、删除 |
-| **合计** | **14** | 全部通过，耗时约 **50 秒** |
+| **合计** | **14** | 全部通过，全量约 **65 秒**（64~68 秒波动）；核心 5 条可用 `pytest -m smoke` 单独执行 |
+
+> 完整的问题清单、修复记录与验证见 [UI 自动化测试复盘报告](doc/UI自动化测试复盘报告.md)（11 项问题，10 项已修复）。
 
 ---
 
@@ -49,6 +51,8 @@ RuoYi-UI-Test/
 │   ├── test_login.py
 │   ├── test_user.py
 │   └── test_role.py
+├── doc/
+│   └── UI自动化测试复盘报告.md
 └── utils/
     └── captcha.py            # 从 Redis 读取验证码答案
 ```
@@ -78,13 +82,14 @@ expect(role.get_row(rolename)).to_be_visible()
 
 ```
 browser (session，整个会话只启动一次)
-  └── page (function，每个用例独立 context，保证隔离)
-        └── logged_in_page (已登录的页面)
+  ├── page (匿名页面，登录相关用例使用)
+  └── auth_state (session，登录一次并保存 storage_state)
+        └── logged_in_page (function，复用登录态，每个用例独立 context)
               ├── user_page ──→ created_user  (建数据 → 交给用例 → 自动清理)
               └── role_page ──→ created_role
 ```
 
-用例只需声明依赖，pytest 自动按依赖链执行前置与后置。
+用例只需声明依赖，pytest 自动按依赖链执行前置与后置。登录只在会话开始时做一次，已登录用例复用 `storage_state`，避免每条用例重复登录。
 
 ```python
 def test_delete_user(user_page, created_user):
@@ -104,11 +109,11 @@ captcha = get_captcha(uuid)          # redis: captcha_codes:{uuid}
 
 ### 4. 失败自动截图
 
-通过 `pytest_runtest_makereport` 钩子监听用例失败，自动保存失败瞬间的整页截图到 `reports/`。
+通过 `pytest_runtest_makereport` 钩子监听用例失败，**setup / call / teardown 任意阶段失败**都会尝试抓取整页截图：一份落到 `reports/`，同时通过 `allure.attach` 嵌入报告。
 
 ### 5. 测试数据自动清理
 
-创建数据的 fixture 使用 `yield` 划分前置/后置，用例结束后自动删除测试数据，避免污染环境。
+创建数据的 fixture 使用 `yield` 划分前置/后置；新增类用例通过登记式 `cleanup_role` / `cleanup_user` 在提交前登记、结束后清理，**断言失败也会清理**。改名场景同时登记旧名与新名，避免清理不到。
 
 ---
 
@@ -154,6 +159,12 @@ playwright install chromium
 # 全部用例
 pytest
 
+# 只跑冒烟用例（5 条核心流程）
+pytest -m smoke
+
+# 只跑回归用例（14 条）
+pytest -m regression
+
 # 指定模块
 pytest tests/test_role.py -v
 
@@ -175,6 +186,9 @@ allure open ./allure-report
 | 用例失败后数据残留在数据库 | 将「创建成功」的标记时机提前到提交动作之后，而非断言通过之后 |
 | Windows 控制台 GBK 编码，`print` 含 emoji 导致 pytest `INTERNALERROR` | 日志统一使用 ASCII 标记 |
 | CI 中只有**中文菜单**定位失败，登录等纯英文用例正常 | 通过失败截图发现侧边栏文字是 `ç³»ç»Ÿç®¡ç` 乱码，定位到 MySQL 5.7 默认字符集为 latin1、SQL 文件又无 `SET NAMES`，中文被二次编码。导入时显式指定 `utf8mb4` 并重建库，同时增加中文自检 SQL 提前暴露问题 |
+| 搜索后立即统计行数，读到刷新前的旧表格，清理时点击超时 30 秒 | 搜索等待列表接口响应与加载遮罩消失后再继续，单条用例耗时从 37 秒降到 10 秒 |
+| 修改/删除后的成功 toast 短暂存在，断言常超时 | 改为断言稳定状态（新值可见 / 暂无数据），toast 不作为断言依据 |
+| CI 上游仓库把 SQL 文件改名，数据库导入步骤失败 | 不再写死文件名，动态匹配 `sql/ry_*.sql`；长期可固定上游 commit 提高可复现性 |
 
 ---
 
@@ -183,3 +197,4 @@ allure open ./allure-report
 - 被测系统为开源项目 [RuoYi-Vue](https://github.com/yangzongzhuan/RuoYi-Vue)，需自行部署。
 - 默认测试账号：`admin / admin123`（可在 `conftest.py` 中修改）。
 - 测试数据统一以 `test_` 为前缀命名，便于识别与清理。
+- 复盘报告：[doc/UI自动化测试复盘报告.md](doc/UI自动化测试复盘报告.md)

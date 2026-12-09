@@ -1,10 +1,11 @@
 import pytest
 import time
 import os
+import re
 import allure
 from playwright.sync_api import sync_playwright, expect
 
-from config import HEADLESS
+from config import BASE_URL, HEADLESS
 from pages.login_page import LoginPage
 from pages.user_page import UserPage
 from pages.role_page import RolePage
@@ -19,6 +20,19 @@ def browser():
         browser.close()
 
 
+@pytest.fixture(scope="session")
+def auth_state(browser):
+    """登录一次，保存浏览器状态，供所有已登录用例复用"""
+    context = browser.new_context()
+    page = context.new_page()
+    login = LoginPage(page)
+    login.login_with_auto_captcha("admin", "admin123")
+    expect(page).to_have_url(re.compile(r".*/index"), timeout=15000)
+    state = context.storage_state()
+    context.close()
+    return state
+
+
 @pytest.fixture
 def page(browser, request):
     """每个用例一个独立页面"""
@@ -31,12 +45,14 @@ def page(browser, request):
 
 
 @pytest.fixture
-def logged_in_page(page):
-    """返回一个已登录的 page"""
-    login = LoginPage(page)
-
-    login.login_with_auto_captcha("admin", "admin123")
-    return page
+def logged_in_page(browser, auth_state, request):
+    """已登录页面：复用 session 登录态，不再每条用例重新登录"""
+    context = browser.new_context(storage_state=auth_state)
+    page = context.new_page()
+    request.node._ui_page = page
+    page.goto(f"{BASE_URL}/index")
+    yield page
+    context.close()
 
 
 @pytest.fixture

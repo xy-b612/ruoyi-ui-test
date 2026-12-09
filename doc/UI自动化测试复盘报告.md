@@ -47,11 +47,12 @@ RuoYi-UI-Test/
 ### 2.3 分层关系
 
 ```
-browser (session)          整个会话启动一次浏览器
-  └─ page (function)       每条用例独立 context
-       └─ logged_in_page   统一完成登录
-            ├─ user_page   → created_user（创建 + 清理）
-            └─ role_page   → created_role（创建 + 清理）
+browser (session)             整个会话启动一次浏览器
+  ├─ page (function)          匿名页面，登录相关用例使用
+  └─ auth_state (session)     登录一次，保存 storage_state
+       └─ logged_in_page      复用登录态，每条用例独立 context
+            ├─ user_page      → created_user（创建 + 清理）
+            └─ role_page      → created_role（创建 + 清理）
 ```
 
 ---
@@ -63,7 +64,7 @@ browser (session)          整个会话启动一次浏览器
 | 用例ID | 模块 | 场景 | 使用 fixture | 断言 | 数据清理 |
 |--------|------|------|--------------|------|----------|
 | TC_UI_LOGIN_001 | 登录 | 登录页正常加载 | page | 三个元素可见 | — |
-| TC_UI_LOGIN_002 | 登录 | 正常登录成功 | logged_in_page | URL 跳转 /index | — |
+| TC_UI_LOGIN_002 | 登录 | 正常登录成功 | page（用例内登录） | URL 跳转 /index + 菜单可见 | — |
 | TC_UI_LOGIN_003 | 登录 | 密码错误 | page | 提示"用户不存在/密码错误" | — |
 | TC_UI_LOGIN_004 | 登录 | 账号为空 | page | 前端提示"请输入您的账号" | — |
 | TC_UI_LOGIN_005 | 登录 | 密码为空 | page | 前端提示"请输入您的密码" | — |
@@ -115,11 +116,12 @@ browser (session)          整个会话启动一次浏览器
 | fixture | 作用域 | 说明 |
 |---------|--------|------|
 | browser | session | 只启动一次，省 1-2 秒/用例 |
-| page | function | 每条用例独立 context，隔离 cookie/localStorage |
-| logged_in_page | function | 统一登录入口 |
+| auth_state | session | 登录一次并保存 `storage_state`，供已登录用例复用 |
+| page | function | 匿名页面，每条用例独立 context，隔离 cookie/localStorage |
+| logged_in_page | function | 复用 session 登录态，不再逐条登录 |
 | created_user / created_role | function | `yield` 前创建、后清理 |
 
-**取舍**：每条用例重新登录，换来用例间完全隔离；代价是全量耗时增加（约 50 秒）。
+**取舍**：登录改为会话级一次（`auth_state`），用例仍各自独立 context；全量耗时约 64~68 秒，主要成本在测试数据准备，登录复用的收益主要是减少验证码/Redis 依赖。
 
 ### 4.3 定位策略 ✅
 
@@ -178,7 +180,7 @@ browser (session)          整个会话启动一次浏览器
 | UI-ISSUE-010 | P3 | `pytest.ini` | 无 marker / 超时 / 并发配置 | 用例增多后无法分组执行、单条卡死会拖住整轮 |
 | UI-ISSUE-011 | P2 | `pages/*.py` 的 `search()` | 搜索后未等列表刷新，`count()` 读到旧 DOM；全行子串匹配会误命权限字符 | 清理点击按钮超时 30 秒，用例变慢且数据残留 |
 
-> 11 个问题中 10 项已修复，修复记录见 6.1；UI-ISSUE-007（重复登录优化）保留为可选项，未实施（需权衡登录态复用与用例污染）。
+> 11 个问题已全部修复，修复记录见 6.1；其中 UI-ISSUE-007（重复登录优化）作为可选优化在 2026-12-09 实施。
 
 ### 5.2 问题详情
 
@@ -293,7 +295,7 @@ browser (session)          整个会话启动一次浏览器
 | 第一批 | UI-ISSUE-001、002 | 消除数据残留；断言回归用例层 | 本地连跑两轮，数据库无新增 `test_` 数据；登录失败显示 FAIL |
 | 第二批 | UI-ISSUE-003、005、006、011 | 清理可靠；失败证据完整；搜索等待列表刷新 | 构造失败用例，确认 setup 失败也有截图且嵌入 Allure；改名后无残留 |
 | 第三批 | UI-ISSUE-004、008、009、010 | 编号规范、页面对象统一、配置完善 | 全量回归通过；`pytest -m smoke` 可执行 |
-| 可选 | UI-ISSUE-007 | 缩短执行时间 | 对比优化前后耗时，确认无用例间污染 |
+| 已实施 | UI-ISSUE-007 | 引入 session 级登录态复用（storage_state） | 全量通过；登录次数由 8 次降为 2 次 |
 
 ---
 
@@ -333,6 +335,14 @@ browser (session)          整个会话启动一次浏览器
 > 第三批修复后全量执行：`14 passed in 63.69s`；冒烟分组 `5 passed in 31.71s`（2026-12-09）。
 > 调整说明：修改/删除后的成功提示 toast 只短暂存在，POM 增加等待后常已消失，因此用例改为断言列表状态，避免 flaky。
 
+### 2026-12-09 可选优化（UI-ISSUE-007）
+
+| 问题 | 状态 | 修改内容 | 验证方式 |
+|------|------|----------|----------|
+| UI-ISSUE-007 重复登录 | ✅ 已实施 | 新增 session 级 `auth_state`：登录一次保存 `storage_state`；`logged_in_page` 复用登录态；登录相关用例仍使用匿名 `page` | 全量 14 passed，耗时 64~68 秒；登录次数由约 8 次降为 2 次 |
+
+> 说明：全量耗时主要花在测试数据准备（每个 CRUD 用例都要建数据），登录复用的时间收益不明显，但减少了验证码读取与重复登录的脆弱点。
+
 ---
 
 ## 7. 经验总结
@@ -358,7 +368,7 @@ browser (session)          整个会话启动一次浏览器
 
 - **数据生命周期**：创建失败时的清理兜底
 - **失败证据链**：覆盖 setup 阶段、嵌入报告
-- **执行效率**：登录态复用、并发执行
+- **执行效率**：登录态已复用，后续可优化测试数据准备（如 API 造数）与并发执行
 - **覆盖深度**：权限、后端异常、边界值尚未进入 UI 层
 - **工程化**：标记分组、超时控制、CI 与本地的一致性
 
@@ -374,7 +384,7 @@ browser (session)          整个会话启动一次浏览器
 | 全量耗时 | 约 50 秒 |
 | 定位策略 | role 40 / CSS 8 / placeholder 5 / text 1 |
 | 断言数量 | 约 20 处 |
-| 已知问题 | 11 项（P1 2 / P2 5 / P3 4），已修复 10 项，007 为可选优化 |
+| 已知问题 | 11 项（P1 2 / P2 5 / P3 4），已全部修复（007 为可选优化，已实施） |
 
 ## 附录 B：常用命令
 
@@ -406,8 +416,8 @@ grep -rn "time.sleep\|wait_for_timeout" --include="*.py" .
 
 | 内容 | 位置 |
 |------|------|
-| fixture 作用域链 | `conftest.py:13-51` |
-| 数据创建与清理 | `conftest.py:54-110` |
-| 失败截图钩子 | `conftest.py:150-193` |
+| fixture 作用域链 | `conftest.py:14-67` |
+| 数据创建与清理 | `conftest.py:71-127` |
+| 失败截图钩子 | `conftest.py:186-209` |
 | 三个定位坑 | `pages/user_page.py:7-35`、`pages/login_page.py:16` |
 | 验证码自动登录 | `pages/login_page.py:33-46`、`utils/captcha.py` |
